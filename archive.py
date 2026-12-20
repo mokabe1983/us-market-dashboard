@@ -81,15 +81,28 @@ def add_snapshot(folder, entries, raw, today):
     if not cutoff_date(today) <= dt.date.fromisoformat(day) <= today:
         raise ValueError("Snapshot outside retention window: "+day)
     old = entries.get(day)
-    quality = (info["status"] == "complete", info["fresh"], info["available"])
-    if old and quality <= (old["status"] == "complete", old["fresh"], old["available"]):
-        print("Preserved existing snapshot", day)
+    digest = hashlib.sha256(raw).hexdigest()
+    # A saved day becomes immutable once a later trading day is saved.
+    if old and day < max(entries):
+        print("Preserved closed trading day", day)
         return False
+    quality = (info["status"] == "complete", info["fresh"], info["available"])
+    if old:
+        old_quality = (old["status"] == "complete", old["fresh"], old["available"])
+        # The header contains a sortable JST timestamp. Never replace a better
+        # snapshot, or roll equal-quality data back to an older generation.
+        stamp = lambda header: re.search(r"更新時刻（日本時間）:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", header)
+        a, b = stamp(info["header"]), stamp(old["header"])
+        newer = a and b and a[1] >= b[1]
+        if (digest == old["sha256"] or quality < old_quality or
+                (quality == old_quality and not (info["status"] == "complete" and newer))):
+            print("Preserved existing snapshot", day)
+            return False
     packed = gzip.compress(raw, compresslevel=9, mtime=0)
     assert gzip.decompress(packed) == raw
     f = folder/(day+".html.gz")
     f.write_bytes(packed)
-    entries[day] = dict(info, bytes=len(packed), sha256=hashlib.sha256(raw).hexdigest())
+    entries[day] = dict(info, bytes=len(packed), sha256=digest)
     print("Saved", day, info["status"], len(packed), "bytes")
     return True
 
@@ -151,21 +164,44 @@ def persist(repo, folder, old):
         print("Persisted archive",new)
 
 def publish(site, folder):
+    # Both views use the exact same saved HTML bytes. Only the navigation
+    # block is added to the live view; no tables or charts are regenerated.
+    entries = load_index(folder)
+    day = max(entries)
+    f = site/"index.html"
+    candidate = f.read_bytes()
+    info = inspect_html(candidate)
+    selected = gzip.decompress((folder/(day+".html.gz")).read_bytes())
+    if hashlib.sha256(selected).hexdigest() != entries[day]["sha256"]:
+        raise ValueError("Selected archive checksum mismatch")
+    if inspect_html(selected)["date"] != day:
+        raise ValueError("Selected archive date mismatch")
+    notice = ""
+    if candidate != selected:
+        notice = '<p style="color:#ffd27f">最新の再取得結果は採用せず、保存済みのデータを表示しています。更新時刻をご確認ください。</p>'
+        print("Retaining saved dashboard instead of candidate:", info["header"])
+    nav = ('<div id="archive-nav" style="padding:10px;border:1px solid #455064;border-radius:8px">'
+           '<a href="./history/">📅 過去3年間の市場履歴を見る</a>'+notice+'</div>').encode("utf-8")
+    if b"</h1>" not in selected:
+        raise ValueError("Dashboard heading missing")
+    # Verify after writing, byte for byte, including all chart payloads.
+    rendered = selected.replace(b"</h1>",b"</h1>"+nav,1)
+    f.write_bytes(rendered)
+    if f.read_bytes().replace(nav,b"",1) != selected:
+        raise ValueError("Live/archive HTML mismatch")
     dest=site/"history"
     shutil.copytree(folder,dest,dirs_exist_ok=True)
     shutil.copyfile(Path(__file__).with_name("history.html"),dest/"index.html")
-    f=site/"index.html"
-    html=f.read_text(encoding="utf-8")
-    if 'id="archive-nav"' not in html:
-        nav='<div id="archive-nav" style="padding:10px;border:1px solid #455064;border-radius:8px"><a href="./history/">📅 過去3年間の市場履歴を見る</a></div>'
-        html=html.replace("</h1>","</h1>"+nav,1)
-        f.write_text(html,encoding="utf-8")
+    if gzip.decompress((dest/(day+".html.gz")).read_bytes()) != selected:
+        raise ValueError("Published archive mismatch")
+    print("Verified live/archive byte equality (excluding navigation):",day,entries[day]["sha256"])
 
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--site",type=Path,default=Path("site"))
     ap.add_argument("--local-only",action="store_true")
     ap.add_argument("--seed",action="store_true")
+    ap.add_argument("--read-only",action="store_true",help="Retrieve real archive but never persist")
     args=ap.parse_args()
     repo=Path.cwd()
     today=dt.datetime.now(ZoneInfo("America/New_York")).date()
@@ -181,7 +217,7 @@ def main():
         add_snapshot(folder,entries,(args.site/"index.html").read_bytes(),today)
         prune(folder,entries,today)
         write_index(folder,entries,today)
-        if not args.local_only: persist(repo,folder,old)
         publish(args.site,folder)
+        if not (args.local_only or args.read_only): persist(repo,folder,old)
 
 if __name__ == "__main__": main()
