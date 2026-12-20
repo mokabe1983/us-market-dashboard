@@ -3,22 +3,45 @@ on:
   schedule:
     - cron: '0 22 * * 1-5'
   workflow_dispatch:
+  push:
+    branches:
+      - dev-history-v1
+      - main
+    paths:
+      - archive.py
+      - history.html
+      - test_archive.py
+      - test_browser.py
+      - .github/workflows/update.yml
 permissions:
   contents: read
   pages: write
   id-token: write
 concurrency:
-  group: pages
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || 'pages-history-test' }}
   cancel-in-progress: false
 jobs:
   build:
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Archive unit tests (development)
+        if: github.ref != 'refs/heads/main'
+        run: python -m unittest -v test_archive.py
+      - name: Browser tests (development)
+        if: github.ref != 'refs/heads/main'
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python test_browser.py
       - uses: actions/cache@v4
         with:
           path: cache
@@ -26,11 +49,29 @@ jobs:
           restore-keys: market-
       - run: pip install -r requirements.txt
       - run: python generate.py
+      - name: Archive validation (development only)
+        if: github.ref != 'refs/heads/main'
+        run: |
+          python archive.py --local-only --seed
+          python -c "import gzip,json,pathlib,hashlib; p=pathlib.Path('site/history'); m=json.loads((p/'index.json').read_text()); assert m['days']; assert all(hashlib.sha256(gzip.decompress((p/(d['date']+'.html.gz')).read_bytes())).hexdigest()==d['sha256'] for d in m['days']); print('Verified actual archive integrity:', m['days'])"
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: history-v1-preview
+          path: site
+          retention-days: 7
+      - name: Rolling archive (production)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: python archive.py --seed
       - uses: actions/configure-pages@v5
+        if: github.ref == 'refs/heads/main'
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: site
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:
