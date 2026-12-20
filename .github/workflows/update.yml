@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - dev-history-v1
+      - dev-history-v2
       - main
     paths:
       - archive.py
@@ -52,17 +52,16 @@ jobs:
       - name: Archive validation (development only)
         if: github.ref != 'refs/heads/main'
         run: |
-          python archive.py --local-only --seed
+          python archive.py --read-only --seed
           python -c "import gzip,json,pathlib,hashlib; p=pathlib.Path('site/history'); m=json.loads((p/'index.json').read_text()); assert m['days']; assert all(hashlib.sha256(gzip.decompress((p/(d['date']+'.html.gz')).read_bytes())).hexdigest()==d['sha256'] for d in m['days']); print('Verified actual archive integrity:', m['days'])"
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/main'
         with:
-          name: history-v1-preview
+          name: history-v2-preview
           path: site
           retention-days: 7
       - name: Rolling archive (production)
         if: github.ref == 'refs/heads/main'
-        continue-on-error: true
         run: python archive.py --seed
       - uses: actions/configure-pages@v5
         if: github.ref == 'refs/heads/main'
