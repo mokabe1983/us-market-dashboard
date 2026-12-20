@@ -17,7 +17,7 @@ async function openDay(n){
  setBusy(true);
  if(blobURL){URL.revokeObjectURL(blobURL);blobURL=null;}$("frame").removeAttribute("src");
  try{
-  const response=await fetch(d.date+".html.gz");if(!response.ok)throw Error("ファイル取得失敗: "+response.status);
+  const response=await fetch(d.date+".html.gz?v="+d.sha256,{cache:"no-store"});if(!response.ok)throw Error("ファイル取得失敗: "+response.status);
   if(!("DecompressionStream" in window))throw Error("ブラウザを最新版に更新してください（gzip解凍未対応）");
   const bytes=await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
