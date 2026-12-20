@@ -1,0 +1,36 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>米国市場 過去3年の履歴</title>
+<style>
+:root{color-scheme:dark}body{margin:16px;background:#101722;color:#e5edf7;font:16px system-ui}a{color:#8ecaff}header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:10px}h1{font-size:24px;margin:0}button,input,select{font:inherit;padding:8px;background:#192536;color:#e5edf7;border:1px solid #526176;border-radius:7px}button:disabled{opacity:.45}#controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}#status{margin:10px 0;line-height:1.5}iframe{display:block;width:100%;height:78vh;border:1px solid #455064;border-radius:8px}#warning{color:#ff8585}.muted{color:#aebacf;font-size:14px}
+</style></head><body><header><h1>米国市場 過去3年の履歴</h1><a href="../">最新市場に戻る</a></header>
+<div id="controls"><button id="prev">前営業日</button><input id="date" type="date" aria-label="取引日"><select id="list" aria-label="保存済み取引日"></select><button id="next">翌営業日</button><button id="week">1週間前</button><button id="month">1か月前</button><button id="quarter">3か月前</button><button id="download" disabled>HTML保存</button></div>
+<div id="status" role="status">履歴を読み込んでいます…</div><div id="warning" role="alert"></div><iframe id="frame" title="過去の市場ダッシュボード" sandbox="allow-scripts allow-downloads"></iframe><p class="muted">保存時点の表示を復元します。休場日・未保存日は選択できません。保存期間は直近3年です。</p>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let days=[],i=0,blobURL=null,request=0;
+const controls=["prev","next","date","list","week","month","quarter"];
+function setBusy(v){for(const id of controls)$(id).disabled=v;$("download").disabled=v||!blobURL;}
+async function openDay(n){
+ if(n<0||n>=days.length)return;
+ const ticket=++request;i=n;const d=days[i];$("warning").textContent="";$("date").value=d.date;$("list").value=d.date;
+ $("status").textContent=d.date+" 米国市場｜"+(d.status==="complete"?"正常保存":"一部未取得・暫定保存")+"｜当日データ "+d.fresh+"/"+d.total+"｜保存 "+days.length+"営業日";
+ setBusy(true);
+ if(blobURL){URL.revokeObjectURL(blobURL);blobURL=null;}$("frame").removeAttribute("src");
+ try{
+  const response=await fetch(d.date+".html.gz");if(!response.ok)throw Error("ファイル取得失敗: "+response.status);
+  if(!("DecompressionStream" in window))throw Error("ブラウザを最新版に更新してください（gzip解凍未対応）");
+  const bytes=await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
+  if(digest!==d.sha256)throw Error("保存ファイルの整合性エラー");
+  if(ticket!==request)return;
+  blobURL=URL.createObjectURL(new Blob([bytes],{type:"text/html;charset=utf-8"}));$("frame").src=blobURL;
+ }catch(e){$("warning").textContent=e.message;}
+ finally{if(ticket===request){setBusy(false);$("prev").disabled=i===days.length-1;$("next").disabled=i===0;}}
+}
+function selectDate(d){const n=days.findIndex(x=>x.date===d);if(n>=0)openDay(n);else{$("warning").textContent="その日付の保存データはありません。保存済み一覧から選択してください。";$("date").value=days[i].date;}}
+function jump(n,months){const d=new Date(days[i].date+"T00:00:00Z");if(months){const original=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-n);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(original,last));}else d.setUTCDate(d.getUTCDate()-n);const key=d.toISOString().slice(0,10);let j=days.findIndex(x=>x.date<=key);if(j<0)j=days.length-1;openDay(j);}
+$("prev").onclick=()=>openDay(i+1);$("next").onclick=()=>openDay(i-1);$("date").onchange=()=>selectDate($("date").value);$("list").onchange=()=>selectDate($("list").value);
+$("week").onclick=()=>jump(7,false);$("month").onclick=()=>jump(1,true);$("quarter").onclick=()=>jump(3,true);
+$("download").onclick=()=>{if(blobURL){const a=document.createElement("a");a.href=blobURL;a.download="US-market-"+days[i].date+".html";a.click();}};
+(async()=>{setBusy(true);try{const r=await fetch("index.json",{cache:"no-store"});if(!r.ok)throw Error("履歴一覧の取得に失敗しました");days=(await r.json()).days; if(!days.length){$("status").textContent="保存済み履歴がありません";return;}for(const d of days){const o=document.createElement("option");o.value=d.date;o.textContent=d.date+(d.status==="partial"?"（暫定）":"");$("list").append(o);}$("date").min=days.at(-1).date;$("date").max=days[0].date;const query=new URLSearchParams(location.search).get("date");openDay(Math.max(0,days.findIndex(d=>d.date===query)));}catch(e){$("warning").textContent=e.message;}})();
+</script></body></html>
