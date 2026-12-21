@@ -22,6 +22,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    outputs:
+      pages_artifact_name: ${{ steps.pages_name.outputs.name }}
     permissions:
       contents: write
       pages: write
@@ -65,9 +67,14 @@ jobs:
         run: python archive.py --seed
       - uses: actions/configure-pages@v5
         if: github.ref == 'refs/heads/main'
+      - name: Identify Pages artifact for this attempt
+        id: pages_name
+        if: github.ref == 'refs/heads/main'
+        run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:
+          name: ${{ steps.pages_name.outputs.name }}
           path: site
   deploy:
     if: github.ref == 'refs/heads/main'
@@ -80,3 +87,5 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.build.outputs.pages_artifact_name }}
