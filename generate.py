@@ -3,7 +3,7 @@ from plotly.subplots import make_subplots
 from pathlib import Path
 import pandas_market_calendars as mcal
 from html import escape
-import os
+from market_fetch import fetch_market_data
 
 root=Path('site'); root.mkdir(parents=True,exist_ok=True)
 cache=Path('cache'); cache.mkdir(exist_ok=True)
@@ -13,28 +13,8 @@ groups={
 '基本11セクター':list(zip('XLK XLC XLY XLP XLF XLI XLE XLV XLU XLB XLRE'.split(),'情報技術 通信 一般消費財 生活必需品 金融 資本財・工業 エネルギー ヘルスケア 公益 素材 不動産'.split())),
 '投資テーマ':list(zip('SMH IGV BOTZ QTUM URA NLR CIBR ITA XBI KRE ARKK'.split(),'半導体 ソフトウェア AI・ロボット 量子・先端技術 ウラン・原子力 原子力発電 サイバーセキュリティ 航空宇宙・防衛 バイオ 地方銀行 革新的成長企業'.split()))}
 now=pd.Timestamp.now(tz='UTC'); cal=mcal.get_calendar('NYSE'); sched=cal.schedule(start_date=(now-pd.Timedelta(days=15)).date(),end_date=now.date()); target=sched.index[sched.market_close+pd.Timedelta(minutes=30)<=now][-1].normalize()
-all_t=[t for g in groups.values() for t,n in g]; data={}; errors=[]
-for i in range(0,len(all_t),5):
-    batch=all_t[i:i+5]; print('取得:',batch)
-    try:
-        raw=yf.download(batch,period='2y',interval='1d',auto_adjust=True,group_by='ticker',threads=True,progress=False,timeout=10)
-    except Exception as e:
-        raw=pd.DataFrame(); print(e)
-    for t in batch:
-        p=cache/(t+'.csv')
-        try:
-            d=raw[t].copy() if isinstance(raw.columns,pd.MultiIndex) else raw.copy() if len(batch)==1 else pd.DataFrame()
-            d=d.dropna(subset=['Close']); d.index=pd.to_datetime(d.index).tz_localize(None).normalize(); d=d.loc[d.index<=target].sort_index()
-            if d.empty: raise ValueError('取得なし')
-            if p.exists():
-                old=pd.read_csv(p,index_col=0,parse_dates=True)
-                if not old.empty and old.index.max()>d.index.max(): raise ValueError('取得データが古い')
-            d.to_csv(p)
-        except Exception as e:
-            errors.append(t)
-            try: d=pd.read_csv(p,index_col=0,parse_dates=True).loc[:target]
-            except Exception: continue
-        if not d.empty: data[t]=d
+all_t=[t for g in groups.values() for t,n in g]
+data, errors = fetch_market_data(all_t, target, cache, yf.download)
 if not data or not any(d.index.max()==target for d in data.values()): raise RuntimeError('最新営業日のデータなし。既存サイトを維持します')
 updated=now.tz_convert('Asia/Tokyo').strftime('%Y-%m-%d %H:%M')
 parts=['<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui;margin:16px;background:#101722;color:#e5edf7}h2{color:#8ecaff}a{color:#8ecaff}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:7px;border-bottom:1px solid #455064;text-align:right}td:first-child{text-align:left}.scroll{overflow:auto}</style><h1>米国市場 日次チャート</h1>',f'<p>更新時刻（日本時間）: {updated} | 対象営業日: {target.date()} | 取得済み {len(data)}/{len(all_t)} | 取得失敗（キャッシュ使用含む）: {escape(", ".join(errors) or "なし")}</p><p>調整済日足・Yahoo Finance。市場によって取引日が異なります。古いデータは日付で確認してください。</p>']
