@@ -6,8 +6,12 @@ on:
   push:
     branches:
       - dev-history-v2
+      - dev-market-retry-v3
       - main
     paths:
+      - generate.py
+      - market_fetch.py
+      - test_market_fetch.py
       - archive.py
       - history.html
       - test_archive.py
@@ -50,6 +54,8 @@ jobs:
           key: market-${{ github.run_id }}
           restore-keys: market-
       - run: pip install -r requirements.txt
+      - name: Market fetch retry tests (offline)
+        run: python -m unittest -v test_market_fetch.py
       - run: python generate.py
       - name: Archive validation (development only)
         if: github.ref != 'refs/heads/main'
