@@ -1,12 +1,14 @@
 name: Update market dashboard
 on:
   schedule:
-    - cron: '0 22 * * 1-5'
+    - cron: '0 22 * * 1-5' # 07:00 JST Tue-Sat
+    - cron: '0 6 * * 2-6' # 15:00 JST Tue-Sat, missing-only retry
   workflow_dispatch:
   push:
     branches:
       - dev-history-v2
       - dev-market-retry-v3
+      - dev-market-afternoon-v4
       - main
     paths:
       - generate.py
@@ -57,6 +59,8 @@ jobs:
       - name: Market fetch retry tests (offline)
         run: python -m unittest -v test_market_fetch.py
       - run: python generate.py
+        env:
+          MARKET_RETRY_CURRENT: ${{ github.event.schedule == '0 6 * * 2-6' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
       - name: Archive validation (development only)
         if: github.ref != 'refs/heads/main'
         run: |
