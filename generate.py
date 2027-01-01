@@ -1,6 +1,7 @@
 import pandas as pd, numpy as np, yfinance as yf, plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from pathlib import Path
+import os
 import pandas_market_calendars as mcal
 from html import escape
 from market_fetch import fetch_market_data
@@ -14,7 +15,7 @@ groups={
 '投資テーマ':list(zip('SMH IGV BOTZ QTUM URA NLR CIBR ITA XBI KRE ARKK'.split(),'半導体 ソフトウェア AI・ロボット 量子・先端技術 ウラン・原子力 原子力発電 サイバーセキュリティ 航空宇宙・防衛 バイオ 地方銀行 革新的成長企業'.split()))}
 now=pd.Timestamp.now(tz='UTC'); cal=mcal.get_calendar('NYSE'); sched=cal.schedule(start_date=(now-pd.Timedelta(days=15)).date(),end_date=now.date()); target=sched.index[sched.market_close+pd.Timedelta(minutes=30)<=now][-1].normalize()
 all_t=[t for g in groups.values() for t,n in g]
-data, errors = fetch_market_data(all_t, target, cache, yf.download)
+data, errors = fetch_market_data(all_t, target, cache, yf.download, reuse_current_cache=os.environ.get('MARKET_RETRY_CURRENT') == 'true')
 if not data or not any(d.index.max()==target for d in data.values()): raise RuntimeError('最新営業日のデータなし。既存サイトを維持します')
 updated=now.tz_convert('Asia/Tokyo').strftime('%Y-%m-%d %H:%M')
 parts=['<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui;margin:16px;background:#101722;color:#e5edf7}h2{color:#8ecaff}a{color:#8ecaff}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:7px;border-bottom:1px solid #455064;text-align:right}td:first-child{text-align:left}.scroll{overflow:auto}</style><h1>米国市場 日次チャート</h1>',f'<p>更新時刻（日本時間）: {updated} | 対象営業日: {target.date()} | 取得済み {len(data)}/{len(all_t)} | 取得失敗（キャッシュ使用含む）: {escape(", ".join(errors) or "なし")}</p><p>調整済日足・Yahoo Finance。市場によって取引日が異なります。古いデータは日付で確認してください。</p>']
